@@ -257,16 +257,22 @@ export const logsCommand = addProjectOption(attachNoPositionalHint(new Command("
             }
             let selected = services.length > 0 ? services : available;
             let unhealthy;
+            let notRunningSkipped = [];
+            const reportSkippedStopped = () => {
+                if (!options.json && notRunningSkipped.length > 0) {
+                    console.log(`Stopped and skipped by --unhealthy: ${notRunningSkipped.join(", ")} (stopped, not running).`);
+                }
+            };
             let sinceMs = options.since === undefined ? undefined : sinceMilliseconds(options.since);
             if (options.unhealthy) {
                 const bad = new Set(unhealthyServiceNames(available.map((name) => ({ name })), states));
                 const considered = selected;
+                // A stopped service is neither failing nor starting, so --unhealthy skips it; name it instead
+                // of calling every service healthy while it is not running (#578).
+                notRunningSkipped = considered.filter((name) => states?.[name]?.status === "stopped");
                 selected = selected.filter((name) => bad.has(name));
                 if (selected.length === 0) {
-                    // A stopped service is neither failing nor starting, so --unhealthy skips it; name it instead
-                    // of calling every service healthy while it is not running (#578).
-                    const stopped = considered.filter((name) => states?.[name]?.status === "stopped");
-                    return reportAllHealthy(stopped);
+                    return reportAllHealthy(notRunningSkipped);
                 }
                 const run = readNativeRunState(projectRoot);
                 // The service logs are appended to across runs: without an explicit --since, only lines written since
@@ -320,6 +326,7 @@ export const logsCommand = addProjectOption(attachNoPositionalHint(new Command("
                     ...(source ? { source } : {}),
                     lines,
                     ...(unhealthy === undefined ? {} : { unhealthy }),
+                    ...(notRunningSkipped.length > 0 ? { notRunning: [...notRunningSkipped] } : {}),
                     nextCursor: page.nextCursor,
                     truncated: page.truncated,
                 }), secrets)));
@@ -331,12 +338,14 @@ export const logsCommand = addProjectOption(attachNoPositionalHint(new Command("
                 const names = selected.join(", ");
                 const window = options.since === undefined ? "" : ` in the last ${options.since}`;
                 console.log(chalk.gray(`No log lines yet for ${names}. It may not have started, or it printed nothing${window}.`));
+                reportSkippedStopped();
                 return;
             }
             const width = Math.max(0, ...lines.map((line) => line.resource.length));
             for (const line of lines) {
                 console.log(redactSecrets(`${line.resource.padEnd(width)} | ${line.text}`, secrets));
             }
+            reportSkippedStopped();
             return;
         }
         if (options.run !== undefined) {

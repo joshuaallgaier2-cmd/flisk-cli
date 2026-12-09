@@ -546,6 +546,25 @@ describe("flisk logs (in-process)", () => {
       expect(data.notRunning).toEqual(["frontend"]);
     });
 
+    it("--unhealthy names a stopped service skipped beside a failing one (#578)", async () => {
+      nativeRuntime.nativeServiceStates.mockReturnValue({
+        api: { status: "error", reason: "boom" },
+        frontend: { status: "stopped", reason: "not running" },
+      });
+      nativeRuntime.readNativeLogLines.mockReturnValue([line("api", "boom happened")]);
+
+      const text = await runLogs(["--unhealthy"]);
+      expect(text.stdout).toContain("boom happened");
+      expect(text.stdout).toContain("frontend");
+      expect(text.stdout).toContain("stopped");
+      expect(text.stdout).toContain("skipped by --unhealthy");
+
+      const json = await runLogs(["--json", "--unhealthy"]);
+      const data = parseEnvelope(json.stdout).data;
+      expect(data.unhealthy).toEqual([expect.objectContaining({ name: "api" })]);
+      expect(data.notRunning).toEqual(["frontend"]);
+    });
+
     it("--unhealthy --json names the blocker and the dependent it never started (#5109)", async () => {
       mockBlockedDependencyRun();
 
